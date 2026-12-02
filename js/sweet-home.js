@@ -47,7 +47,8 @@ const state = {
   favoritesOnly: false,
   visibleLimit: 36,
   pageStep: 36,
-  localFavorites: new Set(JSON.parse(localStorage.getItem("sgh_favorites") || "[]"))
+  localFavorites: new Set(JSON.parse(localStorage.getItem("sgh_favorites") || "[]")),
+  editingItem: null
 };
 
 // DOM References
@@ -62,6 +63,7 @@ const syncText = document.getElementById("syncText");
 
 // Modal DOM
 const addLinkModal = document.getElementById("addLinkModal");
+const modalHeading = document.getElementById("modalHeading");
 const openAddModalBtn = document.getElementById("openAddModalBtn");
 const closeModalBtn = document.getElementById("closeModalBtn");
 const cancelModalBtn = document.getElementById("cancelModalBtn");
@@ -72,6 +74,7 @@ const linkTagInput = document.getElementById("linkTag");
 const linkTitleInput = document.getElementById("linkTitle");
 const linkNotesInput = document.getElementById("linkNotes");
 const detectedBadge = document.getElementById("detectedBadge");
+const saveLinkBtn = document.getElementById("saveLinkBtn");
 const seedFirebaseBtn = document.getElementById("seedFirebaseBtn");
 
 // Utility: Toast Notification
@@ -454,6 +457,7 @@ function createCardElement(item) {
 
         <div class="card-actions">
           <button class="mini-btn" data-action="copy" title="Copy URL" type="button">Copy</button>
+          <button class="mini-btn" data-action="edit" title="Edit Entry" type="button">Edit</button>
           ${item.isCloud ? `<button class="mini-btn delete" data-action="delete" title="Delete from cloud" type="button">Delete</button>` : ""}
         </div>
       </div>
@@ -465,6 +469,11 @@ function createCardElement(item) {
     navigator.clipboard.writeText(item.url).then(() => {
       showToast("Link copied to clipboard");
     }).catch(() => showToast("Could not copy"));
+  });
+
+  article.querySelector('[data-action="edit"]').addEventListener("click", (e) => {
+    e.preventDefault();
+    openEditModal(item);
   });
 
   article.querySelector('[data-action="star"]').addEventListener("click", async (e) => {
@@ -559,8 +568,14 @@ function renderCards(resetLimit = true) {
   }
 }
 
-// Modal Open / Close with GSAP
+// Modal Open (Add Mode) / Open (Edit Mode) / Close with GSAP
 function openModal() {
+  state.editingItem = null;
+  addLinkForm.reset();
+  if (modalHeading) modalHeading.textContent = "Add New Research Link";
+  if (saveLinkBtn) saveLinkBtn.textContent = "Save to Sweet Green Home";
+  detectedBadge.textContent = "Category auto-detects from URL";
+
   addLinkModal.classList.remove("hidden");
   if (typeof gsap !== "undefined") {
     gsap.fromTo(
@@ -572,7 +587,41 @@ function openModal() {
   linkUrlInput.focus();
 }
 
+function openEditModal(item) {
+  state.editingItem = item;
+  if (modalHeading) modalHeading.textContent = "Edit Research Link";
+  if (saveLinkBtn) saveLinkBtn.textContent = "Update Entry";
+
+  linkUrlInput.value = item.url || "";
+  linkCategorySelect.value = item.category || classifyUrl(item.url);
+  linkTagInput.value = item.tag || "";
+  linkTitleInput.value = item.title || "";
+  linkNotesInput.value = item.notes || "";
+  detectedBadge.textContent = item.isCloud
+    ? "Editing Firebase Cloud entry"
+    : "Editing entry (will sync to Cloud)";
+
+  addLinkModal.classList.remove("hidden");
+  if (typeof gsap !== "undefined") {
+    gsap.fromTo(
+      ".modal-panel",
+      { opacity: 0, y: 24, scale: 0.96 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.3, ease: "power3.out" }
+    );
+  }
+  linkTitleInput.focus();
+}
+
 function closeModal() {
+  const resetModalState = () => {
+    addLinkModal.classList.add("hidden");
+    addLinkForm.reset();
+    state.editingItem = null;
+    if (modalHeading) modalHeading.textContent = "Add New Research Link";
+    if (saveLinkBtn) saveLinkBtn.textContent = "Save to Sweet Green Home";
+    detectedBadge.textContent = "Category auto-detects from URL";
+  };
+
   if (typeof gsap !== "undefined") {
     gsap.to(".modal-panel", {
       opacity: 0,
@@ -580,15 +629,10 @@ function closeModal() {
       scale: 0.97,
       duration: 0.2,
       ease: "power2.in",
-      onComplete: () => {
-        addLinkModal.classList.add("hidden");
-        addLinkForm.reset();
-        detectedBadge.textContent = "Category auto-detects from URL";
-      }
+      onComplete: resetModalState
     });
   } else {
-    addLinkModal.classList.add("hidden");
-    addLinkForm.reset();
+    resetModalState();
   }
 }
 
@@ -643,12 +687,14 @@ linkUrlInput.addEventListener("input", () => {
   }
 });
 
-// Save New Link — always saves locally, and syncs to Firebase
+// Save New Link OR Update Edited Link
 addLinkForm.addEventListener("submit", async (e) => {
   e.preventDefault();
-  const saveBtn = document.getElementById("saveLinkBtn");
-  saveBtn.disabled = true;
-  saveBtn.textContent = "Saving...";
+  const isEditing = Boolean(state.editingItem);
+  const editingTarget = state.editingItem;
+
+  saveLinkBtn.disabled = true;
+  saveLinkBtn.textContent = isEditing ? "Updating..." : "Saving...";
 
   const url = linkUrlInput.value.trim();
   const category = linkCategorySelect.value;
@@ -663,6 +709,85 @@ addLinkForm.addEventListener("submit", async (e) => {
   }
   if (!title) title = "New Inspiration";
 
+  const resolvedSource =
+    category === "youtube"
+      ? "YouTube"
+      : category === "instagram"
+      ? "Instagram"
+      : getHostLabel(url);
+
+  // EDIT FLOW
+  if (isEditing && editingTarget) {
+    try {
+      if (editingTarget.isCloud && editingTarget.firestoreId) {
+        await updateDoc(doc(db, LINKS_COLLECTION, editingTarget.firestoreId), {
+          url,
+          category,
+          platform: category,
+          title,
+          tag,
+          notes,
+          source: resolvedSource,
+          videoId,
+          updatedAt: serverTimestamp()
+        });
+        showToast("Entry updated in Cloud!");
+      } else {
+        // Update local user item if present, or override base JSON item
+        const updatedLocalRaw = {
+          ...editingTarget,
+          url,
+          category,
+          platform: category,
+          title,
+          tag,
+          notes,
+          source: resolvedSource,
+          videoId,
+          thumbnail: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null
+        };
+
+        const idx = state.localUserItems.findIndex((i) => i.id === editingTarget.id);
+        if (idx !== -1) {
+          state.localUserItems[idx] = normalizeItem(updatedLocalRaw, false);
+        } else {
+          state.localUserItems.unshift(normalizeItem(updatedLocalRaw, false));
+          state.baseItems = state.baseItems.filter((i) => i.id !== editingTarget.id);
+        }
+        localStorage.setItem("sgh_user_links", JSON.stringify(state.localUserItems));
+        mergeAndRefresh();
+        showToast("Entry updated!");
+
+        // Also promote edited local/JSON entry to Cloud if available
+        try {
+          await addDoc(collection(db, LINKS_COLLECTION), {
+            url,
+            category,
+            platform: category,
+            title,
+            tag,
+            notes,
+            source: resolvedSource,
+            videoId,
+            favorite: Boolean(editingTarget.favorite || state.localFavorites.has(editingTarget.id)),
+            createdAt: serverTimestamp()
+          });
+        } catch (cloudErr) {
+          console.warn("Cloud sync on local edit skipped:", cloudErr.message);
+        }
+      }
+      closeModal();
+    } catch (err) {
+      console.error("Update failed:", err);
+      showToast("Failed to update entry");
+    } finally {
+      saveLinkBtn.disabled = false;
+      saveLinkBtn.textContent = "Save to Sweet Green Home";
+    }
+    return;
+  }
+
+  // CREATE FLOW
   const newItemRaw = {
     id: "local-" + Date.now(),
     url,
@@ -671,7 +796,7 @@ addLinkForm.addEventListener("submit", async (e) => {
     title,
     tag,
     notes,
-    source: category === "youtube" ? "YouTube" : category === "instagram" ? "Instagram" : getHostLabel(url),
+    source: resolvedSource,
     videoId,
     thumbnail: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null,
     favorite: false,
@@ -703,8 +828,8 @@ addLinkForm.addEventListener("submit", async (e) => {
   } catch (error) {
     console.warn("Cloud save skipped (rules or network):", error.message);
   } finally {
-    saveBtn.disabled = false;
-    saveBtn.textContent = "Save to Sweet Green Home";
+    saveLinkBtn.disabled = false;
+    saveLinkBtn.textContent = "Save to Sweet Green Home";
   }
 });
 
