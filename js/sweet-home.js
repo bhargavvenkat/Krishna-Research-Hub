@@ -26,9 +26,8 @@ const firebaseConfig = {
 };
 
 const app = initializeApp(firebaseConfig);
-let analytics = null;
 try {
-  analytics = getAnalytics(app);
+  getAnalytics(app);
 } catch (err) {
   console.warn("Analytics skipped in local environment:", err);
 }
@@ -84,6 +83,16 @@ function showToast(message) {
   toast._timer = setTimeout(() => toast.classList.remove("show"), 3200);
 }
 
+// Utility: Safe HTML Escaping
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
 // Utility: Extract YouTube ID
 function extractYouTubeId(url) {
   if (!url) return null;
@@ -100,7 +109,7 @@ function extractInstagramInfo(url) {
   return { type: map[match[1]] || "Post", shortcode: match[2] };
 }
 
-// Auto-classify URL → platform key used by filters
+// Auto-classify URL -> platform key used by filters
 function classifyUrl(url) {
   const lower = (url || "").toLowerCase();
   if (lower.includes("youtube.com") || lower.includes("youtu.be")) return "youtube";
@@ -121,7 +130,6 @@ function getHostLabel(url) {
 function normalizeItem(raw, isCloud = false) {
   const url = (raw.url || "").trim();
   const platform = (raw.platform || raw.category || classifyUrl(url) || "others").toLowerCase();
-  // Map platform → filter category
   const category =
     platform === "youtube" || platform === "instagram" || platform === "others"
       ? platform
@@ -130,12 +138,10 @@ function normalizeItem(raw, isCloud = false) {
   const videoId = raw.videoId || extractYouTubeId(url);
   let thumbnail = raw.thumbnail || null;
 
-  // Prefer real YouTube thumbnail
   if (category === "youtube" && videoId) {
     thumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
   }
 
-  // Build a useful tag
   let tag = raw.tag || null;
   if (!tag && Array.isArray(raw.tags) && raw.tags.length) {
     tag = raw.tags[0];
@@ -153,7 +159,6 @@ function normalizeItem(raw, isCloud = false) {
     }
   }
 
-  // Clean title
   let title = (raw.title || "").trim();
   if (!title || title.startsWith("YouTube video ") || title.startsWith("Instagram ")) {
     if (category === "youtube" && videoId) {
@@ -177,7 +182,10 @@ function normalizeItem(raw, isCloud = false) {
     url,
     tag,
     notes: raw.notes || "",
-    source: raw.brand || raw.source || (category === "youtube" ? "YouTube" : category === "instagram" ? "Instagram" : getHostLabel(url)),
+    source:
+      raw.brand ||
+      raw.source ||
+      (category === "youtube" ? "YouTube" : category === "instagram" ? "Instagram" : getHostLabel(url)),
     videoId,
     thumbnail,
     favorite: Boolean(raw.favorite || raw.shortlisted),
@@ -236,14 +244,17 @@ function subscribeToFirestore() {
   );
 }
 
-// Merge Cloud + JSON Items (Deduplicating by URL)
+// Merge Cloud + Local + JSON Items (Deduplicating by URL)
 function mergeAndRefresh() {
   const cloudUrlSet = new Set(state.cloudItems.map((item) => item.url.trim().toLowerCase()));
   const localUserUrlSet = new Set(state.localUserItems.map((item) => item.url.trim().toLowerCase()));
+
   const remainingBase = state.baseItems.filter(
-    (item) => !cloudUrlSet.has(item.url.trim().toLowerCase()) && !localUserUrlSet.has(item.url.trim().toLowerCase())
+    (item) =>
+      !cloudUrlSet.has(item.url.trim().toLowerCase()) &&
+      !localUserUrlSet.has(item.url.trim().toLowerCase())
   );
-  // Prefer cloud > user-local > JSON base; user items not already in cloud
+
   const remainingUser = state.localUserItems.filter(
     (item) => !cloudUrlSet.has(item.url.trim().toLowerCase())
   );
@@ -260,14 +271,18 @@ function animateCounter(el, target) {
   const current = parseInt(el.textContent, 10) || 0;
   if (current === target) return;
   const obj = { val: current };
-  gsap.to(obj, {
-    val: target,
-    duration: 0.7,
-    ease: "power2.out",
-    onUpdate: () => {
-      el.textContent = Math.round(obj.val);
-    }
-  });
+  if (typeof gsap !== "undefined") {
+    gsap.to(obj, {
+      val: target,
+      duration: 0.7,
+      ease: "power2.out",
+      onUpdate: () => {
+        el.textContent = Math.round(obj.val);
+      }
+    });
+  } else {
+    el.textContent = String(target);
+  }
 }
 
 function updateCounters() {
@@ -295,7 +310,10 @@ function populateTagDropdown() {
     if (Array.isArray(item.tags)) item.tags.forEach((t) => tags.add(t));
   });
 
-  const sortedTags = Array.from(tags).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  const sortedTags = Array.from(tags)
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
+
   tagFilter.innerHTML = `<option value="all">All Tags (${sortedTags.length})</option>`;
   sortedTags.forEach((tag) => {
     const opt = document.createElement("option");
@@ -306,6 +324,9 @@ function populateTagDropdown() {
 
   if (sortedTags.includes(currentVal)) {
     tagFilter.value = currentVal;
+  } else {
+    tagFilter.value = "all";
+    state.activeTag = "all";
   }
 }
 
@@ -340,14 +361,13 @@ function createCardElement(item) {
   article.className = "link-card";
   article.dataset.category = item.category;
 
-  // Build Thumbnail / Visual Header — prioritize real YouTube thumbs
   let mediaHtml = "";
   if (item.category === "youtube" && (item.videoId || item.thumbnail)) {
     const thumbUrl =
       item.thumbnail ||
       (item.videoId ? `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg` : null);
     mediaHtml = `
-      <img src="${thumbUrl}" alt="${escapeHtml(item.title)}" loading="lazy" 
+      <img src="${escapeHtml(thumbUrl)}" alt="${escapeHtml(item.title)}" loading="lazy"
            onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
       <div class="media-placeholder yt-fallback" style="display:none;">
         <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.5 31.5 0 0 0 0 12a31.5 31.5 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.5 31.5 0 0 0 24 12a31.5 31.5 0 0 0-.5-5.8zM9.8 15.5v-7l6.2 3.5-6.2 3.5z"/></svg>
@@ -358,14 +378,13 @@ function createCardElement(item) {
       </div>
     `;
   } else if (item.category === "instagram") {
-    // Try Instagram media endpoint when shortcode exists, otherwise elegant placeholder
     const info = extractInstagramInfo(item.url);
     const igThumb = item.thumbnail && !item.thumbnail.includes("media/?size")
       ? item.thumbnail
       : null;
     if (igThumb) {
       mediaHtml = `
-        <img src="${igThumb}" alt="${escapeHtml(item.title)}" loading="lazy"
+        <img src="${escapeHtml(igThumb)}" alt="${escapeHtml(item.title)}" loading="lazy"
              onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
         <div class="media-placeholder ig-bg" style="display:none;">
           <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
@@ -408,7 +427,7 @@ function createCardElement(item) {
       ${mediaHtml}
       <span class="category-pill ${item.category}">${categoryLabel}</span>
       ${item.isCloud ? `<span class="cloud-chip">Cloud</span>` : ""}
-      <button class="star-btn ${isFav ? "active" : ""}" data-action="star" title="Shortlist idea" aria-label="Toggle shortlist">
+      <button class="star-btn ${isFav ? "active" : ""}" data-action="star" title="Shortlist idea" aria-label="Toggle shortlist" type="button">
         ${isFav ? "★" : "☆"}
       </button>
     </div>
@@ -434,14 +453,13 @@ function createCardElement(item) {
         </a>
 
         <div class="card-actions">
-          <button class="mini-btn" data-action="copy" title="Copy URL">Copy</button>
-          ${item.isCloud ? `<button class="mini-btn delete" data-action="delete" title="Delete from cloud">Delete</button>` : ""}
+          <button class="mini-btn" data-action="copy" title="Copy URL" type="button">Copy</button>
+          ${item.isCloud ? `<button class="mini-btn delete" data-action="delete" title="Delete from cloud" type="button">Delete</button>` : ""}
         </div>
       </div>
     </div>
   `;
 
-  // Card Interactions
   article.querySelector('[data-action="copy"]').addEventListener("click", (e) => {
     e.preventDefault();
     navigator.clipboard.writeText(item.url).then(() => {
@@ -524,7 +542,6 @@ function renderCards(resetLimit = true) {
     loadMoreBtn.classList.add("hidden");
   }
 
-  // GSAP Stagger Entrance
   if (typeof gsap !== "undefined") {
     gsap.fromTo(
       ".link-card",
@@ -540,14 +557,6 @@ function renderCards(resetLimit = true) {
       }
     );
   }
-}
-
-function escapeHtml(str) {
-  return String(str || "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
 }
 
 // Modal Open / Close with GSAP
@@ -583,6 +592,19 @@ function closeModal() {
   }
 }
 
+// Fetch YouTube title via oEmbed (no API key needed)
+async function fetchYouTubeTitle(url) {
+  try {
+    const oembed = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
+    const res = await fetch(oembed);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.title || null;
+  } catch {
+    return null;
+  }
+}
+
 // Auto-detect category as user types/pastes URL + fetch YT title
 let titleFetchTimer = null;
 linkUrlInput.addEventListener("input", () => {
@@ -596,7 +618,6 @@ linkUrlInput.addEventListener("input", () => {
     detectedBadge.textContent = `Detected: YouTube (${isShort ? "Short" : "Video"})`;
     if (!linkTagInput.value) linkTagInput.value = isShort ? "Shorts" : "Video";
 
-    // Debounced auto-fill title from oEmbed
     clearTimeout(titleFetchTimer);
     const vid = extractYouTubeId(url);
     if (vid && (!linkTitleInput.value || linkTitleInput.value.startsWith("YouTube"))) {
@@ -605,7 +626,7 @@ linkUrlInput.addEventListener("input", () => {
         const t = await fetchYouTubeTitle(url);
         if (t) {
           linkTitleInput.value = t;
-          detectedBadge.textContent = `Detected: YouTube — title filled`;
+          detectedBadge.textContent = "Detected: YouTube — title filled";
         } else {
           detectedBadge.textContent = `Detected: YouTube (${isShort ? "Short" : "Video"})`;
         }
@@ -622,34 +643,20 @@ linkUrlInput.addEventListener("input", () => {
   }
 });
 
-// Fetch YouTube title via oEmbed (no API key needed)
-async function fetchYouTubeTitle(url) {
-  try {
-    const oembed = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
-    const res = await fetch(oembed);
-    if (!res.ok) return null;
-    const data = await res.json();
-    return data.title || null;
-  } catch {
-    return null;
-  }
-}
-
-// Save New Link — always saves locally, and tries Firebase
+// Save New Link — always saves locally, and syncs to Firebase
 addLinkForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   const saveBtn = document.getElementById("saveLinkBtn");
   saveBtn.disabled = true;
   saveBtn.textContent = "Saving...";
 
-  let url = linkUrlInput.value.trim();
-  let category = linkCategorySelect.value;
+  const url = linkUrlInput.value.trim();
+  const category = linkCategorySelect.value;
   let title = linkTitleInput.value.trim();
   const tag = linkTagInput.value.trim() || "Inspiration";
   const notes = linkNotesInput.value.trim();
   const videoId = category === "youtube" ? extractYouTubeId(url) : null;
 
-  // Auto-fill title from YouTube if empty or generic
   if (category === "youtube" && videoId && (!title || title.startsWith("YouTube"))) {
     const ytTitle = await fetchYouTubeTitle(url);
     if (ytTitle) title = ytTitle;
@@ -672,7 +679,6 @@ addLinkForm.addEventListener("submit", async (e) => {
     addedAt: new Date().toISOString().slice(0, 10)
   };
 
-  // 1) Always persist locally so the card appears even without Firebase
   const normalized = normalizeItem(newItemRaw, false);
   state.localUserItems.unshift(normalized);
   localStorage.setItem("sgh_user_links", JSON.stringify(state.localUserItems));
@@ -680,7 +686,6 @@ addLinkForm.addEventListener("submit", async (e) => {
   showToast("Saved locally!");
   closeModal();
 
-  // 2) Try cloud (non-blocking for UX)
   try {
     await addDoc(collection(db, LINKS_COLLECTION), {
       url,
@@ -697,7 +702,6 @@ addLinkForm.addEventListener("submit", async (e) => {
     showToast("Saved to Cloud as well!");
   } catch (error) {
     console.warn("Cloud save skipped (rules or network):", error.message);
-    // Local save already succeeded — no error toast needed
   } finally {
     saveBtn.disabled = false;
     saveBtn.textContent = "Save to Sweet Green Home";
