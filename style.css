@@ -1,0 +1,455 @@
+/* ==========================================================================
+   Design Tokens — Balanced Light Theme & High-Contrast Glassmorphism
+   ========================================================================== */
+:root {
+  /* Light Base Palette */
+  --bg-canvas: #f4f6f9;
+  --bg-subtle: #eaeef5;
+
+  /* Ink & Contrast Hierarchy (WCAG AAA/AA Compliant) */
+  --ink-primary: #0d1321;
+  --ink-secondary: #3e4c63;
+  --ink-muted: #64748b;
+
+  /* Domain Accents */
+  --accent-emerald: #0f766e;
+  --accent-cobalt: #1d4ed8;
+
+  /* Glassmorphism Surfaces */
+  --glass-bg: rgba(255, 255, 255, 0.64);
+  --glass-bg-hover: rgba(255, 255, 255, 0.88);
+  --glass-drawer: rgba(250, 252, 255, 0.9);
+  --glass-border: rgba(255, 255, 255, 0.9);
+
+  /* Typography & Layout */
+  --font-jakarta: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --container-max: 1360px;
+  --radius-xl: 28px;
+  --radius-pill: 999px;
+}
+
+/* ==========================================================================
+   Base Reset & Strict One-Page Viewport Lock (No Scroll)
+   ========================================================================== */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html,
+body {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+  font-family: var(--font-jakarta);
+  background-color: var(--bg-canvas);
+  color: var(--ink-primary);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+body {
+  position: relative;
+  line-height: 1.5;
+}
+
+a {
+  color: inherit;
+  text-decoration: none;
+}
+
+button {
+  font-family: inherit;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+
+.container {
+  width: 100%;
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: 0 clamp(1.25rem, 4vw, 3.5rem);
+}
+
+/* ==========================================================================
+   Ambient Light Mesh Background
+   ========================================================================== */
+.ambient-canvas {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: linear-gradient(135deg, #f7f9fc 0%, #eef2f7 52%, #e8eef5 100%);
+}
+
+.orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(90px);
+  opacity: 0.7;
+  will-change: transform;
+}
+
+.orb-1 {
+  width: 48vw;
+  height: 48vw;
+  max-width: 680px;
+  max-height: 680px;
+  top: -12%;
+  left: -8%;
+  background: radial-gradient(circle, rgba(167, 243, 208, 0.72) 0%, rgba(167, 243, 208, 0) 70%);
+}
+
+.orb-2 {
+  width: 44vw;
+  height: 44vw;
+  max-width: 640px;
+  max-height: 640px;
+  top: 20%;
+  right: -10%;
+  background: radial-gradient(circle, rgba(186, 230, 253, 0.8) 0%, rgba(186, 230, 253, 0) 70%);
+}
+
+.orb-3 {
+  width: 42vw;
+  height: 42vw;
+  max-width: 600px;
+  max-height: 600px;
+  bottom: -14%;
+  left: 28%;
+  background: radial-gradient(circle, rgba(253, 230, 138, 0.56) 0%, rgba(253, 230, 138, 0) 70%);
+}
+
+/* ==========================================================================
+   Glassmorphic Primitives
+   ========================================================================== */
+.glass-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  background: var(--glass-bg);
+  backdrop-filter: blur(18px) saturate(160%);
+  -webkit-backdrop-filter: blur(18px) saturate(160%);
+  border: 1px solid var(--glass-border);
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  border-radius: var(--radius-pill);
+  transition: transform 0.25s ease, background-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.glass-pill:hover {
+  background: var(--glass-bg-hover);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+
+/* ==========================================================================
+   Header & Symbol-Only Hamburger Button
+   ========================================================================== */
+.site-header {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 90;
+  padding: clamp(1rem, 2.2vh, 1.4rem) 0;
+}
+
+.header-inner {
+  width: 100%;
+  max-width: var(--container-max);
+  margin: 0 auto;
+  padding: 0 clamp(1.25rem, 4vw, 3.5rem);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.menu-trigger {
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  color: var(--ink-primary);
+}
+
+.hamburger-lines {
+  width: 20px;
+  height: 13px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.hamburger-lines span {
+  display: block;
+  height: 2px;
+  width: 100%;
+  background-color: var(--ink-primary);
+  border-radius: 2px;
+  transition: transform 0.3s ease, width 0.3s ease;
+}
+
+.hamburger-lines span:nth-child(2) {
+  width: 70%;
+  align-self: flex-end;
+}
+
+.menu-trigger:hover .hamburger-lines span:nth-child(2) {
+  width: 100%;
+}
+
+/* ==========================================================================
+   Hamburger Navigation Drawer (Balanced Top-Down Layout)
+   ========================================================================== */
+.nav-drawer {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  pointer-events: none;
+  visibility: hidden;
+}
+
+.nav-drawer.is-open {
+  pointer-events: auto;
+  visibility: visible;
+}
+
+.drawer-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(13, 19, 33, 0.25);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  opacity: 0;
+}
+
+.drawer-panel {
+  position: absolute;
+  top: 1rem;
+  right: 1rem;
+  bottom: 1rem;
+  width: min(520px, calc(100vw - 2rem));
+  background: var(--glass-drawer);
+  backdrop-filter: blur(28px) saturate(180%);
+  -webkit-backdrop-filter: blur(28px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.94);
+  border-radius: var(--radius-xl);
+  box-shadow: 0 30px 70px rgba(13, 19, 33, 0.18), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  padding: 1.75rem 2rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  gap: 1.15rem;
+  transform: translateX(108%);
+}
+
+.drawer-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 1.1rem;
+  border-bottom: 1px solid rgba(13, 19, 33, 0.08);
+}
+
+.drawer-eyebrow {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  color: var(--ink-muted);
+}
+
+.drawer-close {
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.85);
+  border: 1px solid rgba(13, 19, 33, 0.08);
+  color: var(--ink-primary);
+  transition: transform 0.22s ease, background 0.22s ease;
+}
+
+.drawer-close:hover {
+  transform: rotate(90deg);
+  background: #ffffff;
+}
+
+.drawer-links {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding-top: 0.25rem;
+}
+
+.drawer-links li + li {
+  border-top: 1px solid rgba(13, 19, 33, 0.05);
+  padding-top: 0.35rem;
+}
+
+.drawer-link {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  padding: 0.82rem 0.95rem;
+  border-radius: 16px;
+  transition: background-color 0.22s ease, transform 0.22s ease, box-shadow 0.22s ease;
+}
+
+.drawer-link:hover {
+  background: rgba(255, 255, 255, 0.92);
+  transform: translateX(5px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.05);
+}
+
+.link-num {
+  font-size: 0.75rem;
+  font-weight: 800;
+  color: var(--accent-emerald);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.link-title {
+  font-size: 1.02rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  flex: 1;
+}
+
+.link-arrow {
+  width: 17px;
+  height: 17px;
+  color: var(--ink-muted);
+  transition: transform 0.22s ease, color 0.22s ease;
+}
+
+.drawer-link:hover .link-arrow {
+  color: var(--accent-emerald);
+  transform: translate(2px, -2px);
+}
+
+/* ==========================================================================
+   One-Page Hero Section (Plus Jakarta Sans Spread)
+   ========================================================================== */
+.viewport-shell {
+  height: 100dvh;
+  max-height: 100dvh;
+  overflow: hidden;
+}
+
+.hero-section {
+  height: 100%;
+  display: flex;
+  align-items: center;
+  padding: clamp(4.2rem, 8.2vh, 6rem) 0 clamp(1.5rem, 3.6vh, 2.8rem);
+}
+
+.hero-container {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.status-badge {
+  padding: 0.45rem 1rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--ink-secondary);
+}
+
+.pulse-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-emerald);
+}
+
+.oversized-title {
+  font-size: clamp(3.4rem, min(11vw, 14vh), 10.4rem);
+  font-weight: 800;
+  line-height: 0.94;
+  letter-spacing: -0.045em;
+  color: var(--ink-primary);
+  user-select: none;
+  cursor: default;
+}
+
+.title-line {
+  display: block;
+  overflow: hidden;
+  padding-bottom: 0.05em;
+}
+
+.char-wrap {
+  display: inline-block;
+  overflow: hidden;
+  vertical-align: top;
+}
+
+.char-item {
+  display: inline-block;
+  will-change: transform, opacity;
+}
+
+.char-space {
+  display: inline-block;
+  width: 0.24em;
+}
+
+.accent-line .char-item {
+  background: linear-gradient(120deg, #0d1321 15%, #0f766e 60%, #1d4ed8 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.hero-bottom-bar {
+  padding-top: clamp(1rem, 2.4vh, 1.85rem);
+  border-top: 1px solid rgba(13, 19, 33, 0.1);
+}
+
+.hero-subtitle {
+  max-width: 640px;
+  font-size: clamp(0.96rem, min(1.32vw, 1.9vh), 1.16rem);
+  font-weight: 500;
+  color: var(--ink-secondary);
+  line-height: 1.6;
+}
+
+/* ==========================================================================
+   Responsive Breakpoints
+   ========================================================================== */
+@media (max-width: 720px) {
+  .drawer-panel {
+    padding: 1.4rem 1.35rem;
+  }
+
+  .drawer-link {
+    padding: 0.72rem 0.75rem;
+  }
+
+  .link-title {
+    font-size: 0.95rem;
+  }
+
+  .oversized-title {
+    font-size: clamp(2.95rem, min(14.2vw, 11.8vh), 5rem);
+    line-height: 0.97;
+  }
+}

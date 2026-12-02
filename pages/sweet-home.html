@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sweet Green Home — Luxury Residence Research Hub</title>
+
+  <!-- Google Fonts: Plus Jakarta Sans & Fraunces -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Stylesheet -->
+  <link rel="stylesheet" href="../css/sweet-home.css" />
+
+  <!-- GSAP 3.12.5 + ScrollTrigger -->
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js" defer></script>
+  <script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/ScrollTrigger.min.js" defer></script>
+
+  <!-- Main Module Script (Firebase + UI + GSAP) -->
+  <script type="module" src="../js/sweet-home.js"></script>
+</head>
+<body>
+  <!-- Ambient Light Glassmorphic Orbs -->
+  <div class="ambient-canvas" aria-hidden="true">
+    <div class="orb orb-emerald"></div>
+    <div class="orb orb-sage"></div>
+    <div class="orb orb-gold"></div>
+    <div class="orb orb-sky"></div>
+  </div>
+
+  <!-- Top Glass Header -->
+  <header class="glass-header">
+    <div class="header-inner">
+      <div class="brand-group">
+        <div class="brand-badge">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 10.5L12 3l9 7.5" />
+            <path d="M5 9.5V20h14V9.5" />
+            <path d="M9 20v-6h6v6" />
+          </svg>
+        </div>
+        <div>
+          <span class="eyebrow">Krishna Research • Dream Residence</span>
+          <h1 class="brand-title">Sweet Green Home</h1>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <div id="syncStatus" class="sync-pill" title="Cloud Firestore Sync Status">
+          <span class="sync-dot"></span>
+          <span id="syncText">Connecting Cloud...</span>
+        </div>
+        <button id="openAddModalBtn" class="btn-primary">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span>Add Inspiration Link</span>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Hero Summary & Live Metrics -->
+    <section class="hero-panel glass-card">
+      <div class="hero-copy">
+        <p class="hero-kicker">Architectural & Interior Curation</p>
+        <h2>Every visual idea, spatial layout, and luxury fixture in one living board.</h2>
+        <p class="hero-sub">
+          Curated videos, reels, home elevators, furniture, and architectural concepts synced seamlessly with Firebase.
+        </p>
+      </div>
+
+      <div class="stats-grid">
+        <div class="stat-tile" data-filter-jump="all">
+          <span class="stat-label">Total Saved</span>
+          <strong class="stat-value" id="countAll">0</strong>
+        </div>
+        <div class="stat-tile stat-yt" data-filter-jump="youtube">
+          <span class="stat-label">YouTube</span>
+          <strong class="stat-value" id="countYoutube">0</strong>
+        </div>
+        <div class="stat-tile stat-ig" data-filter-jump="instagram">
+          <span class="stat-label">Instagram</span>
+          <strong class="stat-value" id="countInstagram">0</strong>
+        </div>
+        <div class="stat-tile stat-ot" data-filter-jump="others">
+          <span class="stat-label">Others & Stores</span>
+          <strong class="stat-value" id="countOthers">0</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- Filter Tabs & Search Bar -->
+    <section class="controls-bar glass-card">
+      <div class="category-tabs" role="tablist" aria-label="Link Categories">
+        <button class="tab-btn active" data-category="all" role="tab" aria-selected="true">
+          All <span class="tab-badge" id="tabBadgeAll">0</span>
+        </button>
+        <button class="tab-btn" data-category="youtube" role="tab" aria-selected="false">
+          YouTube <span class="tab-badge" id="tabBadgeYoutube">0</span>
+        </button>
+        <button class="tab-btn" data-category="instagram" role="tab" aria-selected="false">
+          Instagram <span class="tab-badge" id="tabBadgeInstagram">0</span>
+        </button>
+        <button class="tab-btn" data-category="others" role="tab" aria-selected="false">
+          Others <span class="tab-badge" id="tabBadgeOthers">0</span>
+        </button>
+      </div>
+
+      <div class="search-controls">
+        <div class="search-input-wrap">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="11" cy="11" r="8" />
+            <line x1="21" y1="21" x2="16.65" y2="16.65" />
+          </svg>
+          <input
+            type="search"
+            id="searchInput"
+            placeholder="Search by title, brand (Pepperfry, Nibav, Amazon), tag, or URL..."
+            autocomplete="off"
+          />
+        </div>
+
+        <select id="tagFilter" class="glass-select" aria-label="Filter by Tag">
+          <option value="all">All Tags</option>
+        </select>
+
+        <button id="seedFirebaseBtn" class="btn-ghost" title="Upload all local JSON links to Firestore once so they live in the cloud">
+          Sync JSON to Cloud
+        </button>
+      </div>
+    </section>
+
+    <!-- Results Info Bar -->
+    <div class="results-meta">
+      <p id="resultsSummary">Loading curated links...</p>
+      <label class="bookmark-toggle">
+        <input type="checkbox" id="favoritesOnlyToggle" />
+        <span>Shortlisted Only ★</span>
+      </label>
+    </div>
+
+    <!-- Cards Grid -->
+    <section id="cardsGrid" class="cards-grid" aria-live="polite"></section>
+
+    <!-- Pagination / Load More -->
+    <div class="pagination-wrap">
+      <button id="loadMoreBtn" class="btn-secondary hidden">Load More Inspiration</button>
+    </div>
+  </main>
+
+  <!-- Add New Link Modal -->
+  <div id="addLinkModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalHeading">
+    <div class="modal-panel glass-card">
+      <div class="modal-header">
+        <div>
+          <span class="eyebrow">Firebase Cloud Save</span>
+          <h3 id="modalHeading">Add New Research Link</h3>
+        </div>
+        <button id="closeModalBtn" class="icon-close" aria-label="Close modal">&times;</button>
+      </div>
+
+      <form id="addLinkForm" class="modal-form">
+        <div class="form-group">
+          <label for="linkUrl">URL *</label>
+          <input type="url" id="linkUrl" required placeholder="https://www.youtube.com/shorts/... or https://..." />
+          <small id="detectedBadge" class="detected-hint">Category auto-detects from URL</small>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group">
+            <label for="linkCategory">Category *</label>
+            <select id="linkCategory" required>
+              <option value="youtube">YouTube</option>
+              <option value="instagram">Instagram</option>
+              <option value="others">Others</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="linkTag">Room / Tag</label>
+            <input type="text" id="linkTag" placeholder="e.g. Living Room, Elevation, Lift, Kitchen" />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="linkTitle">Title / Note *</label>
+          <input type="text" id="linkTitle" required placeholder="e.g. Double-height courtyard with skylight" />
+        </div>
+
+        <div class="form-group">
+          <label for="linkNotes">Design Notes (Optional)</label>
+          <textarea id="linkNotes" rows="2" placeholder="Dimensions, finish material, vendor details, or price estimate..."></textarea>
+        </div>
+
+        <div class="modal-footer">
+          <button type="button" id="cancelModalBtn" class="btn-ghost">Cancel</button>
+          <button type="submit" id="saveLinkBtn" class="btn-primary">Save to Sweet Green Home</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

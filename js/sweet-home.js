@@ -1,0 +1,825 @@
+import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-app.js";
+import { getAnalytics } from "https://www.gstatic.com/firebasejs/11.0.2/firebase-analytics.js";
+import {
+  getFirestore,
+  collection,
+  addDoc,
+  onSnapshot,
+  deleteDoc,
+  doc,
+  updateDoc,
+  serverTimestamp,
+  writeBatch,
+  query,
+  orderBy
+} from "https://www.gstatic.com/firebasejs/11.0.2/firebase-firestore.js";
+
+// Firebase Configuration — Krishna Research
+const firebaseConfig = {
+  apiKey: "AIzaSyB5qe9oL2pvVVYwg2cMFxFkMJHGuw-befA",
+  authDomain: "krishna-research.firebaseapp.com",
+  projectId: "krishna-research",
+  storageBucket: "krishna-research.firebasestorage.app",
+  messagingSenderId: "352672643899",
+  appId: "1:352672643899:web:a0ebda234a859497c6d51e",
+  measurementId: "G-5QRK7G3JNX"
+};
+
+const app = initializeApp(firebaseConfig);
+let analytics = null;
+try {
+  analytics = getAnalytics(app);
+} catch (err) {
+  console.warn("Analytics skipped in local environment:", err);
+}
+
+const db = getFirestore(app);
+const LINKS_COLLECTION = "sweet_green_home_links";
+
+// Application State
+const state = {
+  baseItems: [],
+  cloudItems: [],
+  localUserItems: JSON.parse(localStorage.getItem("sgh_user_links") || "[]"),
+  mergedItems: [],
+  activeCategory: "all",
+  activeTag: "all",
+  searchQuery: "",
+  favoritesOnly: false,
+  visibleLimit: 36,
+  pageStep: 36,
+  localFavorites: new Set(JSON.parse(localStorage.getItem("sgh_favorites") || "[]"))
+};
+
+// DOM References
+const cardsGrid = document.getElementById("cardsGrid");
+const loadMoreBtn = document.getElementById("loadMoreBtn");
+const resultsSummary = document.getElementById("resultsSummary");
+const searchInput = document.getElementById("searchInput");
+const tagFilter = document.getElementById("tagFilter");
+const favoritesOnlyToggle = document.getElementById("favoritesOnlyToggle");
+const syncStatus = document.getElementById("syncStatus");
+const syncText = document.getElementById("syncText");
+
+// Modal DOM
+const addLinkModal = document.getElementById("addLinkModal");
+const openAddModalBtn = document.getElementById("openAddModalBtn");
+const closeModalBtn = document.getElementById("closeModalBtn");
+const cancelModalBtn = document.getElementById("cancelModalBtn");
+const addLinkForm = document.getElementById("addLinkForm");
+const linkUrlInput = document.getElementById("linkUrl");
+const linkCategorySelect = document.getElementById("linkCategory");
+const linkTagInput = document.getElementById("linkTag");
+const linkTitleInput = document.getElementById("linkTitle");
+const linkNotesInput = document.getElementById("linkNotes");
+const detectedBadge = document.getElementById("detectedBadge");
+const seedFirebaseBtn = document.getElementById("seedFirebaseBtn");
+
+// Utility: Toast Notification
+function showToast(message) {
+  const toast = document.getElementById("toast");
+  toast.textContent = message;
+  toast.classList.add("show");
+  clearTimeout(toast._timer);
+  toast._timer = setTimeout(() => toast.classList.remove("show"), 3200);
+}
+
+// Utility: Extract YouTube ID
+function extractYouTubeId(url) {
+  if (!url) return null;
+  const match = url.match(/(?:shorts\/|youtu\.be\/|v=|embed\/)([A-Za-z0-9_-]{11})/);
+  return match ? match[1] : null;
+}
+
+// Utility: Extract Instagram Shortcode & Type
+function extractInstagramInfo(url) {
+  if (!url) return { type: "Instagram", shortcode: null };
+  const match = url.match(/instagram\.com\/(p|reel|tv)\/([A-Za-z0-9_-]+)/);
+  if (!match) return { type: "Instagram", shortcode: null };
+  const map = { p: "Post", reel: "Reel", tv: "IGTV" };
+  return { type: map[match[1]] || "Post", shortcode: match[2] };
+}
+
+// Auto-classify URL → platform key used by filters
+function classifyUrl(url) {
+  const lower = (url || "").toLowerCase();
+  if (lower.includes("youtube.com") || lower.includes("youtu.be")) return "youtube";
+  if (lower.includes("instagram.com")) return "instagram";
+  return "others";
+}
+
+// Extract clean hostname
+function getHostLabel(url) {
+  try {
+    return new URL(url).hostname.replace(/^www\./, "").replace(/^m\./, "");
+  } catch {
+    return "Web Link";
+  }
+}
+
+// Normalize any raw item (JSON or Firestore) into a consistent shape
+function normalizeItem(raw, isCloud = false) {
+  const url = (raw.url || "").trim();
+  const platform = (raw.platform || raw.category || classifyUrl(url) || "others").toLowerCase();
+  // Map platform → filter category
+  const category =
+    platform === "youtube" || platform === "instagram" || platform === "others"
+      ? platform
+      : classifyUrl(url);
+
+  const videoId = raw.videoId || extractYouTubeId(url);
+  let thumbnail = raw.thumbnail || null;
+
+  // Prefer real YouTube thumbnail
+  if (category === "youtube" && videoId) {
+    thumbnail = `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  }
+
+  // Build a useful tag
+  let tag = raw.tag || null;
+  if (!tag && Array.isArray(raw.tags) && raw.tags.length) {
+    tag = raw.tags[0];
+  }
+  if (!tag && raw.category && raw.category !== "Uncategorized") {
+    tag = raw.category;
+  }
+  if (!tag) {
+    if (category === "youtube") {
+      tag = url.includes("/shorts/") ? "Shorts" : "Video";
+    } else if (category === "instagram") {
+      tag = extractInstagramInfo(url).type;
+    } else {
+      tag = raw.brand || getHostLabel(url) || "Inspiration";
+    }
+  }
+
+  // Clean title
+  let title = (raw.title || "").trim();
+  if (!title || title.startsWith("YouTube video ") || title.startsWith("Instagram ")) {
+    if (category === "youtube" && videoId) {
+      title = `YouTube ${url.includes("/shorts/") ? "Short" : "Video"}`;
+    } else if (category === "instagram") {
+      const info = extractInstagramInfo(url);
+      title = `Instagram ${info.type}`;
+    } else if (raw.brand) {
+      title = raw.brand;
+    } else {
+      title = getHostLabel(url);
+    }
+  }
+
+  return {
+    id: raw.id || raw.firestoreId || crypto.randomUUID(),
+    firestoreId: isCloud ? (raw.firestoreId || raw.id) : null,
+    category,
+    platform: category,
+    title,
+    url,
+    tag,
+    notes: raw.notes || "",
+    source: raw.brand || raw.source || (category === "youtube" ? "YouTube" : category === "instagram" ? "Instagram" : getHostLabel(url)),
+    videoId,
+    thumbnail,
+    favorite: Boolean(raw.favorite || raw.shortlisted),
+    isCloud,
+    tags: Array.isArray(raw.tags) ? raw.tags : [],
+    addedAt: raw.addedAt || null
+  };
+}
+
+// Load Static JSON Seed
+async function loadBaseJson() {
+  try {
+    const response = await fetch("../json/sweet-home.json");
+    if (!response.ok) throw new Error("Failed to load sweet-home.json");
+    const data = await response.json();
+    state.baseItems = data.map((item) => normalizeItem(item, false));
+  } catch (error) {
+    console.error("JSON load error:", error);
+    showToast("Could not load local JSON. Showing cloud links.");
+  }
+}
+
+// Subscribe to Firebase Firestore Real-Time Updates
+function subscribeToFirestore() {
+  const linksRef = collection(db, LINKS_COLLECTION);
+  const q = query(linksRef, orderBy("createdAt", "desc"));
+
+  onSnapshot(
+    q,
+    (snapshot) => {
+      syncStatus.classList.remove("offline");
+      syncStatus.classList.add("connected");
+      syncText.textContent = `Cloud Synced (${snapshot.size})`;
+
+      state.cloudItems = snapshot.docs.map((docSnap) => {
+        const d = docSnap.data();
+        return normalizeItem(
+          {
+            ...d,
+            id: docSnap.id,
+            firestoreId: docSnap.id
+          },
+          true
+        );
+      });
+
+      mergeAndRefresh();
+    },
+    (error) => {
+      console.error("Firestore listener error:", error);
+      syncStatus.classList.remove("connected");
+      syncStatus.classList.add("offline");
+      syncText.textContent = "Local Mode (JSON only)";
+      mergeAndRefresh();
+    }
+  );
+}
+
+// Merge Cloud + JSON Items (Deduplicating by URL)
+function mergeAndRefresh() {
+  const cloudUrlSet = new Set(state.cloudItems.map((item) => item.url.trim().toLowerCase()));
+  const localUserUrlSet = new Set(state.localUserItems.map((item) => item.url.trim().toLowerCase()));
+  const remainingBase = state.baseItems.filter(
+    (item) => !cloudUrlSet.has(item.url.trim().toLowerCase()) && !localUserUrlSet.has(item.url.trim().toLowerCase())
+  );
+  // Prefer cloud > user-local > JSON base; user items not already in cloud
+  const remainingUser = state.localUserItems.filter(
+    (item) => !cloudUrlSet.has(item.url.trim().toLowerCase())
+  );
+
+  state.mergedItems = [...state.cloudItems, ...remainingUser, ...remainingBase];
+  updateCounters();
+  populateTagDropdown();
+  renderCards(true);
+}
+
+// Animate Numeric Counters with GSAP
+function animateCounter(el, target) {
+  if (!el) return;
+  const current = parseInt(el.textContent, 10) || 0;
+  if (current === target) return;
+  const obj = { val: current };
+  gsap.to(obj, {
+    val: target,
+    duration: 0.7,
+    ease: "power2.out",
+    onUpdate: () => {
+      el.textContent = Math.round(obj.val);
+    }
+  });
+}
+
+function updateCounters() {
+  const total = state.mergedItems.length;
+  const yt = state.mergedItems.filter((i) => i.category === "youtube").length;
+  const ig = state.mergedItems.filter((i) => i.category === "instagram").length;
+  const ot = state.mergedItems.filter((i) => i.category === "others").length;
+
+  animateCounter(document.getElementById("countAll"), total);
+  animateCounter(document.getElementById("countYoutube"), yt);
+  animateCounter(document.getElementById("countInstagram"), ig);
+  animateCounter(document.getElementById("countOthers"), ot);
+
+  document.getElementById("tabBadgeAll").textContent = total;
+  document.getElementById("tabBadgeYoutube").textContent = yt;
+  document.getElementById("tabBadgeInstagram").textContent = ig;
+  document.getElementById("tabBadgeOthers").textContent = ot;
+}
+
+function populateTagDropdown() {
+  const currentVal = tagFilter.value;
+  const tags = new Set();
+  state.mergedItems.forEach((item) => {
+    if (item.tag) tags.add(item.tag);
+    if (Array.isArray(item.tags)) item.tags.forEach((t) => tags.add(t));
+  });
+
+  const sortedTags = Array.from(tags).filter(Boolean).sort((a, b) => a.localeCompare(b));
+  tagFilter.innerHTML = `<option value="all">All Tags (${sortedTags.length})</option>`;
+  sortedTags.forEach((tag) => {
+    const opt = document.createElement("option");
+    opt.value = tag;
+    opt.textContent = tag;
+    tagFilter.appendChild(opt);
+  });
+
+  if (sortedTags.includes(currentVal)) {
+    tagFilter.value = currentVal;
+  }
+}
+
+function getFilteredItems() {
+  const q = state.searchQuery.trim().toLowerCase();
+
+  return state.mergedItems.filter((item) => {
+    if (state.activeCategory !== "all" && item.category !== state.activeCategory) {
+      return false;
+    }
+    if (state.activeTag !== "all") {
+      const hasTag =
+        item.tag === state.activeTag ||
+        (Array.isArray(item.tags) && item.tags.includes(state.activeTag));
+      if (!hasTag) return false;
+    }
+    const isFav = item.isCloud ? item.favorite : state.localFavorites.has(item.id);
+    if (state.favoritesOnly && !isFav) {
+      return false;
+    }
+    if (q) {
+      const haystack = `${item.title} ${item.tag} ${item.source} ${item.url} ${item.notes || ""} ${(item.tags || []).join(" ")}`.toLowerCase();
+      return haystack.includes(q);
+    }
+    return true;
+  });
+}
+
+function createCardElement(item) {
+  const isFav = item.isCloud ? item.favorite : state.localFavorites.has(item.id);
+  const article = document.createElement("article");
+  article.className = "link-card";
+  article.dataset.category = item.category;
+
+  // Build Thumbnail / Visual Header — prioritize real YouTube thumbs
+  let mediaHtml = "";
+  if (item.category === "youtube" && (item.videoId || item.thumbnail)) {
+    const thumbUrl =
+      item.thumbnail ||
+      (item.videoId ? `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg` : null);
+    mediaHtml = `
+      <img src="${thumbUrl}" alt="${escapeHtml(item.title)}" loading="lazy" 
+           onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+      <div class="media-placeholder yt-fallback" style="display:none;">
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.5 31.5 0 0 0 0 12a31.5 31.5 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.5 31.5 0 0 0 24 12a31.5 31.5 0 0 0-.5-5.8zM9.8 15.5v-7l6.2 3.5-6.2 3.5z"/></svg>
+        <span>YouTube</span>
+      </div>
+      <div class="play-badge" aria-hidden="true">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+      </div>
+    `;
+  } else if (item.category === "instagram") {
+    // Try Instagram media endpoint when shortcode exists, otherwise elegant placeholder
+    const info = extractInstagramInfo(item.url);
+    const igThumb = item.thumbnail && !item.thumbnail.includes("media/?size")
+      ? item.thumbnail
+      : null;
+    if (igThumb) {
+      mediaHtml = `
+        <img src="${igThumb}" alt="${escapeHtml(item.title)}" loading="lazy"
+             onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
+        <div class="media-placeholder ig-bg" style="display:none;">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
+            <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
+            <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
+          </svg>
+          <span>Instagram ${escapeHtml(info.type)}</span>
+        </div>
+      `;
+    } else {
+      mediaHtml = `
+        <div class="media-placeholder ig-bg">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+            <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
+            <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
+            <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
+          </svg>
+          <span>Instagram ${escapeHtml(info.type)}</span>
+        </div>
+      `;
+    }
+  } else {
+    mediaHtml = `
+      <div class="media-placeholder ot-bg">
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+          <polyline points="9 22 9 12 15 12 15 22"></polyline>
+        </svg>
+        <span>${escapeHtml(item.source || "Store / Reference")}</span>
+      </div>
+    `;
+  }
+
+  const categoryLabel =
+    item.category === "youtube" ? "YouTube" : item.category === "instagram" ? "Instagram" : "Others";
+
+  article.innerHTML = `
+    <div class="card-media">
+      ${mediaHtml}
+      <span class="category-pill ${item.category}">${categoryLabel}</span>
+      ${item.isCloud ? `<span class="cloud-chip">Cloud</span>` : ""}
+      <button class="star-btn ${isFav ? "active" : ""}" data-action="star" title="Shortlist idea" aria-label="Toggle shortlist">
+        ${isFav ? "★" : "☆"}
+      </button>
+    </div>
+
+    <div class="card-body">
+      <div class="card-meta-row">
+        <span class="tag-chip">${escapeHtml(item.tag || "General")}</span>
+        <span class="source-label">${escapeHtml(item.source || "")}</span>
+      </div>
+
+      <h3 class="card-title" title="${escapeHtml(item.title)}">${escapeHtml(item.title)}</h3>
+      ${item.notes ? `<p class="card-notes">${escapeHtml(item.notes)}</p>` : ""}
+      <p class="card-url" title="${escapeHtml(item.url)}">${escapeHtml(item.url)}</p>
+
+      <div class="card-footer">
+        <a href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer" class="visit-link">
+          <span>Open Link</span>
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path>
+            <polyline points="15 3 21 3 21 9"></polyline>
+            <line x1="10" y1="14" x2="21" y2="3"></line>
+          </svg>
+        </a>
+
+        <div class="card-actions">
+          <button class="mini-btn" data-action="copy" title="Copy URL">Copy</button>
+          ${item.isCloud ? `<button class="mini-btn delete" data-action="delete" title="Delete from cloud">Delete</button>` : ""}
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Card Interactions
+  article.querySelector('[data-action="copy"]').addEventListener("click", (e) => {
+    e.preventDefault();
+    navigator.clipboard.writeText(item.url).then(() => {
+      showToast("Link copied to clipboard");
+    }).catch(() => showToast("Could not copy"));
+  });
+
+  article.querySelector('[data-action="star"]').addEventListener("click", async (e) => {
+    e.preventDefault();
+    if (item.isCloud && item.firestoreId) {
+      try {
+        await updateDoc(doc(db, LINKS_COLLECTION, item.firestoreId), {
+          favorite: !item.favorite
+        });
+      } catch (err) {
+        console.error(err);
+        showToast("Could not update shortlist");
+      }
+    } else {
+      if (state.localFavorites.has(item.id)) {
+        state.localFavorites.delete(item.id);
+      } else {
+        state.localFavorites.add(item.id);
+      }
+      localStorage.setItem("sgh_favorites", JSON.stringify(Array.from(state.localFavorites)));
+      renderCards(false);
+    }
+  });
+
+  const delBtn = article.querySelector('[data-action="delete"]');
+  if (delBtn) {
+    delBtn.addEventListener("click", async (e) => {
+      e.preventDefault();
+      if (confirm(`Remove "${item.title}" from Sweet Green Home cloud?`)) {
+        try {
+          await deleteDoc(doc(db, LINKS_COLLECTION, item.firestoreId));
+          showToast("Removed from Firebase");
+        } catch (err) {
+          console.error(err);
+          showToast("Delete failed");
+        }
+      }
+    });
+  }
+
+  return article;
+}
+
+function renderCards(resetLimit = true) {
+  if (resetLimit) {
+    state.visibleLimit = state.pageStep;
+  }
+
+  const filtered = getFilteredItems();
+  const visibleSlice = filtered.slice(0, state.visibleLimit);
+
+  resultsSummary.textContent = `Showing ${visibleSlice.length} of ${filtered.length} curated links`;
+  cardsGrid.innerHTML = "";
+
+  if (visibleSlice.length === 0) {
+    cardsGrid.innerHTML = `
+      <div class="empty-state glass-card">
+        <div class="empty-icon">🏡</div>
+        <h3>No matching links found</h3>
+        <p>Try clearing your search or filters, or add a new inspiration link.</p>
+      </div>
+    `;
+    loadMoreBtn.classList.add("hidden");
+    return;
+  }
+
+  const fragment = document.createDocumentFragment();
+  visibleSlice.forEach((item) => fragment.appendChild(createCardElement(item)));
+  cardsGrid.appendChild(fragment);
+
+  if (filtered.length > state.visibleLimit) {
+    loadMoreBtn.classList.remove("hidden");
+    loadMoreBtn.textContent = `Load More (${filtered.length - state.visibleLimit} remaining)`;
+  } else {
+    loadMoreBtn.classList.add("hidden");
+  }
+
+  // GSAP Stagger Entrance
+  if (typeof gsap !== "undefined") {
+    gsap.fromTo(
+      ".link-card",
+      { opacity: 0, y: 18, scale: 0.98 },
+      {
+        opacity: 1,
+        y: 0,
+        scale: 1,
+        duration: 0.4,
+        stagger: 0.02,
+        ease: "power2.out",
+        clearProps: "transform"
+      }
+    );
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+// Modal Open / Close with GSAP
+function openModal() {
+  addLinkModal.classList.remove("hidden");
+  if (typeof gsap !== "undefined") {
+    gsap.fromTo(
+      ".modal-panel",
+      { opacity: 0, y: 24, scale: 0.96 },
+      { opacity: 1, y: 0, scale: 1, duration: 0.3, ease: "power3.out" }
+    );
+  }
+  linkUrlInput.focus();
+}
+
+function closeModal() {
+  if (typeof gsap !== "undefined") {
+    gsap.to(".modal-panel", {
+      opacity: 0,
+      y: 16,
+      scale: 0.97,
+      duration: 0.2,
+      ease: "power2.in",
+      onComplete: () => {
+        addLinkModal.classList.add("hidden");
+        addLinkForm.reset();
+        detectedBadge.textContent = "Category auto-detects from URL";
+      }
+    });
+  } else {
+    addLinkModal.classList.add("hidden");
+    addLinkForm.reset();
+  }
+}
+
+// Auto-detect category as user types/pastes URL + fetch YT title
+let titleFetchTimer = null;
+linkUrlInput.addEventListener("input", () => {
+  const url = linkUrlInput.value.trim();
+  if (!url) return;
+  const detected = classifyUrl(url);
+  linkCategorySelect.value = detected;
+
+  if (detected === "youtube") {
+    const isShort = url.includes("/shorts/");
+    detectedBadge.textContent = `Detected: YouTube (${isShort ? "Short" : "Video"})`;
+    if (!linkTagInput.value) linkTagInput.value = isShort ? "Shorts" : "Video";
+
+    // Debounced auto-fill title from oEmbed
+    clearTimeout(titleFetchTimer);
+    const vid = extractYouTubeId(url);
+    if (vid && (!linkTitleInput.value || linkTitleInput.value.startsWith("YouTube"))) {
+      titleFetchTimer = setTimeout(async () => {
+        detectedBadge.textContent = "Fetching video title...";
+        const t = await fetchYouTubeTitle(url);
+        if (t) {
+          linkTitleInput.value = t;
+          detectedBadge.textContent = `Detected: YouTube — title filled`;
+        } else {
+          detectedBadge.textContent = `Detected: YouTube (${isShort ? "Short" : "Video"})`;
+        }
+      }, 450);
+    }
+  } else if (detected === "instagram") {
+    const info = extractInstagramInfo(url);
+    detectedBadge.textContent = `Detected: Instagram (${info.type})`;
+    if (!linkTagInput.value) linkTagInput.value = info.type;
+  } else {
+    const host = getHostLabel(url);
+    detectedBadge.textContent = `Detected: Others (${host})`;
+    if (!linkTagInput.value) linkTagInput.value = "Home Inspiration";
+  }
+});
+
+// Fetch YouTube title via oEmbed (no API key needed)
+async function fetchYouTubeTitle(url) {
+  try {
+    const oembed = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
+    const res = await fetch(oembed);
+    if (!res.ok) return null;
+    const data = await res.json();
+    return data.title || null;
+  } catch {
+    return null;
+  }
+}
+
+// Save New Link — always saves locally, and tries Firebase
+addLinkForm.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const saveBtn = document.getElementById("saveLinkBtn");
+  saveBtn.disabled = true;
+  saveBtn.textContent = "Saving...";
+
+  let url = linkUrlInput.value.trim();
+  let category = linkCategorySelect.value;
+  let title = linkTitleInput.value.trim();
+  const tag = linkTagInput.value.trim() || "Inspiration";
+  const notes = linkNotesInput.value.trim();
+  const videoId = category === "youtube" ? extractYouTubeId(url) : null;
+
+  // Auto-fill title from YouTube if empty or generic
+  if (category === "youtube" && videoId && (!title || title.startsWith("YouTube"))) {
+    const ytTitle = await fetchYouTubeTitle(url);
+    if (ytTitle) title = ytTitle;
+  }
+  if (!title) title = "New Inspiration";
+
+  const newItemRaw = {
+    id: "local-" + Date.now(),
+    url,
+    category,
+    platform: category,
+    title,
+    tag,
+    notes,
+    source: category === "youtube" ? "YouTube" : category === "instagram" ? "Instagram" : getHostLabel(url),
+    videoId,
+    thumbnail: videoId ? `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg` : null,
+    favorite: false,
+    shortlisted: false,
+    addedAt: new Date().toISOString().slice(0, 10)
+  };
+
+  // 1) Always persist locally so the card appears even without Firebase
+  const normalized = normalizeItem(newItemRaw, false);
+  state.localUserItems.unshift(normalized);
+  localStorage.setItem("sgh_user_links", JSON.stringify(state.localUserItems));
+  mergeAndRefresh();
+  showToast("Saved locally!");
+  closeModal();
+
+  // 2) Try cloud (non-blocking for UX)
+  try {
+    await addDoc(collection(db, LINKS_COLLECTION), {
+      url,
+      category,
+      platform: category,
+      title,
+      tag,
+      notes,
+      source: normalized.source,
+      videoId,
+      favorite: false,
+      createdAt: serverTimestamp()
+    });
+    showToast("Saved to Cloud as well!");
+  } catch (error) {
+    console.warn("Cloud save skipped (rules or network):", error.message);
+    // Local save already succeeded — no error toast needed
+  } finally {
+    saveBtn.disabled = false;
+    saveBtn.textContent = "Save to Sweet Green Home";
+  }
+});
+
+// One-click Batch Upload of local JSON links into Firestore
+seedFirebaseBtn.addEventListener("click", async () => {
+  const existingUrls = new Set(state.cloudItems.map((i) => i.url.trim().toLowerCase()));
+  const toUpload = state.baseItems.filter((i) => !existingUrls.has(i.url.trim().toLowerCase()));
+
+  if (toUpload.length === 0) {
+    showToast("All JSON links are already synced in Firebase!");
+    return;
+  }
+
+  if (!confirm(`Upload ${toUpload.length} links from sweet-home.json into your Firebase Firestore database?`)) {
+    return;
+  }
+
+  seedFirebaseBtn.disabled = true;
+  seedFirebaseBtn.textContent = "Syncing...";
+
+  try {
+    const chunkSize = 450;
+    for (let i = 0; i < toUpload.length; i += chunkSize) {
+      const batch = writeBatch(db);
+      const chunk = toUpload.slice(i, i + chunkSize);
+
+      chunk.forEach((item) => {
+        const newDocRef = doc(collection(db, LINKS_COLLECTION));
+        batch.set(newDocRef, {
+          url: item.url,
+          category: item.category,
+          platform: item.category,
+          title: item.title,
+          tag: item.tag || "Inspiration",
+          notes: item.notes || "",
+          source: item.source || getHostLabel(item.url),
+          videoId: item.videoId || null,
+          favorite: state.localFavorites.has(item.id) || item.favorite,
+          createdAt: serverTimestamp()
+        });
+      });
+
+      await batch.commit();
+    }
+    showToast(`Uploaded ${toUpload.length} links to Firebase!`);
+  } catch (err) {
+    console.error("Batch sync failed:", err);
+    showToast("Cloud sync failed. Check Firestore rules.");
+  } finally {
+    seedFirebaseBtn.disabled = false;
+    seedFirebaseBtn.textContent = "Sync JSON to Cloud";
+  }
+});
+
+// Tab & Filter Listeners
+document.querySelectorAll(".tab-btn").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".tab-btn").forEach((b) => {
+      b.classList.remove("active");
+      b.setAttribute("aria-selected", "false");
+    });
+    btn.classList.add("active");
+    btn.setAttribute("aria-selected", "true");
+    state.activeCategory = btn.dataset.category;
+    renderCards(true);
+  });
+});
+
+document.querySelectorAll(".stat-tile").forEach((tile) => {
+  tile.addEventListener("click", () => {
+    const targetCat = tile.dataset.filterJump;
+    const matchingTab = document.querySelector(`.tab-btn[data-category="${targetCat}"]`);
+    if (matchingTab) matchingTab.click();
+  });
+});
+
+searchInput.addEventListener("input", (e) => {
+  state.searchQuery = e.target.value;
+  renderCards(true);
+});
+
+tagFilter.addEventListener("change", (e) => {
+  state.activeTag = e.target.value;
+  renderCards(true);
+});
+
+favoritesOnlyToggle.addEventListener("change", (e) => {
+  state.favoritesOnly = e.target.checked;
+  renderCards(true);
+});
+
+loadMoreBtn.addEventListener("click", () => {
+  state.visibleLimit += state.pageStep;
+  renderCards(false);
+});
+
+openAddModalBtn.addEventListener("click", openModal);
+closeModalBtn.addEventListener("click", closeModal);
+cancelModalBtn.addEventListener("click", closeModal);
+addLinkModal.addEventListener("click", (e) => {
+  if (e.target === addLinkModal) closeModal();
+});
+
+// Initial GSAP Ambient & Hero Animations
+function initPageAnimations() {
+  if (typeof gsap === "undefined") return;
+  gsap.to(".orb-emerald", { x: 45, y: 35, duration: 9, repeat: -1, yoyo: true, ease: "sine.inOut" });
+  gsap.to(".orb-sage", { x: -40, y: 50, duration: 11, repeat: -1, yoyo: true, ease: "sine.inOut" });
+  gsap.to(".orb-gold", { x: 35, y: -30, duration: 10, repeat: -1, yoyo: true, ease: "sine.inOut" });
+
+  gsap.from(".glass-header", { y: -24, opacity: 0, duration: 0.6, ease: "power3.out" });
+  gsap.from(".hero-panel", { y: 28, opacity: 0, duration: 0.7, delay: 0.1, ease: "power3.out" });
+  gsap.from(".controls-bar", { y: 20, opacity: 0, duration: 0.6, delay: 0.2, ease: "power3.out" });
+}
+
+// Boot Sequence
+(async function init() {
+  initPageAnimations();
+  await loadBaseJson();
+  mergeAndRefresh();
+  subscribeToFirestore();
+})();
