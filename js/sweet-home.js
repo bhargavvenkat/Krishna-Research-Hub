@@ -396,63 +396,43 @@ function createCardElement(item) {
   article.dataset.category = item.category;
   article.dataset.itemId = item.id;
 
-  let mediaHtml = "";
+  // Determine thumbnail URL and placeholder type
+  let thumbUrl = null;
+  let placeholderType = "ot"; // "yt" | "ig" | "ot"
+  let placeholderLabel = item.source || "Store / Reference";
+
   if (item.category === "youtube" && (item.videoId || item.thumbnail)) {
-    const thumbUrl =
-      item.thumbnail ||
-      (item.videoId ? `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg` : null);
-    mediaHtml = `
-      <img src="${escapeHtml(thumbUrl)}" alt="${escapeHtml(item.title)}" loading="lazy"
-           onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
-      <div class="media-placeholder yt-fallback" style="display:none;">
-        <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.5 31.5 0 0 0 0 12a31.5 31.5 0 0 0 .5 5.8 3 3 0 0 0 2.1-2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.5 31.5 0 0 0 24 12a31.5 31.5 0 0 0-.5-5.8zM9.8 15.5v-7l6.2 3.5-6.2 3.5z"/></svg>
-        <span>YouTube</span>
-      </div>
-      <div class="play-badge" aria-hidden="true">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg>
-      </div>
-    `;
+    thumbUrl = item.thumbnail || (item.videoId ? `https://i.ytimg.com/vi/${item.videoId}/hqdefault.jpg` : null);
+    placeholderType = "yt";
+    placeholderLabel = "YouTube";
   } else if (item.category === "instagram") {
     const info = extractInstagramInfo(item.url);
     const igThumb = item.thumbnail && !item.thumbnail.includes("media/?size")
       ? item.thumbnail
       : null;
     if (igThumb) {
-      mediaHtml = `
-        <img src="${escapeHtml(igThumb)}" alt="${escapeHtml(item.title)}" loading="lazy"
-             onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
-        <div class="media-placeholder ig-bg" style="display:none;">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-            <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
-            <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
-            <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
-          </svg>
-          <span>Instagram ${escapeHtml(info.type)}</span>
-        </div>
-      `;
-    } else {
-      mediaHtml = `
-        <div class="media-placeholder ig-bg">
-          <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-            <rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect>
-            <path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path>
-            <line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line>
-          </svg>
-          <span>Instagram ${escapeHtml(info.type)}</span>
-        </div>
-      `;
+      thumbUrl = igThumb;
     }
-  } else {
-    mediaHtml = `
-      <div class="media-placeholder ot-bg">
-        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
-          <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
-          <polyline points="9 22 9 12 15 12 15 22"></polyline>
-        </svg>
-        <span>${escapeHtml(item.source || "Store / Reference")}</span>
-      </div>
-    `;
+    placeholderType = "ig";
+    placeholderLabel = `Instagram ${info.type}`;
   }
+
+  // Render initial placeholder (no 404 in console)
+  const placeholderSvg = {
+    yt: `<svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.5 31.5 0 0 0 0 12a31.5 31.5 0 0 0 .5 5.8 3 3 0 0 0 2.1-2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.5 31.5 0 0 0 24 12a31.5 31.5 0 0 0-.5-5.8zM9.8 15.5v-7l6.2 3.5-6.2 3.5z"/></svg>`,
+    ig: `<svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"></rect><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"></path><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"></line></svg>`,
+    ot: `<svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path><polyline points="9 22 9 12 15 12 15 22"></polyline></svg>`
+  }[placeholderType];
+
+  const mediaPlaceholder = `
+    <div class="media-placeholder ${placeholderType}-fallback" data-thumb="${thumbUrl ? escapeHtml(thumbUrl) : ''}">
+      ${placeholderSvg}
+      <span>${escapeHtml(placeholderLabel)}</span>
+    </div>
+    ${item.category === "youtube" ? `<div class="play-badge" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"/></svg></div>` : ""}
+  `;
+
+  let mediaHtml = mediaPlaceholder;
 
   const categoryLabel =
     item.category === "youtube" ? "YouTube" : item.category === "instagram" ? "Instagram" : "Others";
@@ -570,6 +550,34 @@ function createCardElement(item) {
   return article;
 }
 
+// Load thumbnails asynchronously to avoid 404 console noise
+function loadThumbnails() {
+  const placeholders = cardsGrid.querySelectorAll(".media-placeholder[data-thumb]");
+  placeholders.forEach((placeholder) => {
+    const thumbUrl = placeholder.dataset.thumb;
+    if (!thumbUrl) return;
+    
+    const img = new Image();
+    img.onload = () => {
+      // Replace placeholder with loaded image
+      const playBadge = placeholder.nextElementSibling;
+      placeholder.outerHTML = `
+        <img src="${thumbUrl}" alt="" loading="lazy" class="loaded-thumb" />
+      `;
+      // Re-add play badge if it exists (YouTube)
+      if (playBadge && playBadge.classList.contains("play-badge")) {
+        const newImg = placeholder.parentElement.querySelector(".loaded-thumb");
+        if (newImg) newImg.insertAdjacentElement("afterend", playBadge);
+      }
+    };
+    img.onerror = () => {
+      // Keep placeholder (already showing fallback)
+      placeholder.removeAttribute("data-thumb");
+    };
+    img.src = thumbUrl;
+  });
+}
+
 function renderCards(resetLimit = true) {
   if (resetLimit) {
     state.visibleLimit = state.pageStep;
@@ -600,6 +608,9 @@ function renderCards(resetLimit = true) {
   const fragment = document.createDocumentFragment();
   visibleSlice.forEach((item) => fragment.appendChild(createCardElement(item)));
   cardsGrid.appendChild(fragment);
+
+  // Load thumbnails asynchronously (avoids 404 console noise)
+  loadThumbnails();
 
   if (filtered.length > state.visibleLimit) {
     loadMoreBtn.classList.remove("hidden");
