@@ -48,7 +48,13 @@ const state = {
   visibleLimit: 36,
   pageStep: 36,
   localFavorites: new Set(JSON.parse(localStorage.getItem("sgh_favorites") || "[]")),
-  editingItem: null
+  editingItem: null,
+  // Track deleted URLs to prevent re-merge
+  deletedUrls: new Set(JSON.parse(localStorage.getItem("sgh_deleted_urls") || "[]")),
+  // Track validated YouTube URLs
+  validatedYouTube: new Map(JSON.parse(localStorage.getItem("sgh_yt_validated") || "[]")),
+  // Track Instagram titles fetched
+  instagramTitles: new Map(JSON.parse(localStorage.getItem("sgh_ig_titles") || "[]"))
 };
 
 // DOM References
@@ -129,6 +135,21 @@ function getHostLabel(url) {
   }
 }
 
+// Persist deleted URLs to localStorage
+function persistDeletedUrls() {
+  localStorage.setItem("sgh_deleted_urls", JSON.stringify(Array.from(state.deletedUrls)));
+}
+
+// Persist validated YouTube cache
+function persistValidatedYouTube() {
+  localStorage.setItem("sgh_yt_validated", JSON.stringify(Array.from(state.validatedYouTube.entries())));
+}
+
+// Persist Instagram titles cache
+function persistInstagramTitles() {
+  localStorage.setItem("sgh_ig_titles", JSON.stringify(Array.from(state.instagramTitles.entries())));
+}
+
 // Normalize any raw item (JSON or Firestore) into a consistent shape
 function normalizeItem(raw, isCloud = false) {
   const url = (raw.url || "").trim();
@@ -163,7 +184,11 @@ function normalizeItem(raw, isCloud = false) {
   }
 
   let title = (raw.title || "").trim();
-  if (!title || title.startsWith("YouTube video ") || title.startsWith("Instagram ")) {
+  
+  // Use cached Instagram title if available
+  if (category === "instagram" && state.instagramTitles.has(url)) {
+    title = state.instagramTitles.get(url);
+  } else if (!title || title.startsWith("YouTube video ") || title.startsWith("Instagram ")) {
     if (category === "youtube" && videoId) {
       title = `YouTube ${url.includes("/shorts/") ? "Short" : "Video"}`;
     } else if (category === "instagram") {
@@ -247,19 +272,25 @@ function subscribeToFirestore() {
   );
 }
 
-// Merge Cloud + Local + JSON Items (Deduplicating by URL)
+// Merge Cloud + Local + JSON Items (Deduplicating by URL, excluding deleted)
 function mergeAndRefresh() {
   const cloudUrlSet = new Set(state.cloudItems.map((item) => item.url.trim().toLowerCase()));
   const localUserUrlSet = new Set(state.localUserItems.map((item) => item.url.trim().toLowerCase()));
 
   const remainingBase = state.baseItems.filter(
-    (item) =>
-      !cloudUrlSet.has(item.url.trim().toLowerCase()) &&
-      !localUserUrlSet.has(item.url.trim().toLowerCase())
+    (item) => {
+      const urlKey = item.url.trim().toLowerCase();
+      return !cloudUrlSet.has(urlKey) &&
+             !localUserUrlSet.has(urlKey) &&
+             !state.deletedUrls.has(urlKey);
+    }
   );
 
   const remainingUser = state.localUserItems.filter(
-    (item) => !cloudUrlSet.has(item.url.trim().toLowerCase())
+    (item) => {
+      const urlKey = item.url.trim().toLowerCase();
+      return !cloudUrlSet.has(urlKey) && !state.deletedUrls.has(urlKey);
+    }
   );
 
   state.mergedItems = [...state.cloudItems, ...remainingUser, ...remainingBase];
@@ -363,6 +394,7 @@ function createCardElement(item) {
   const article = document.createElement("article");
   article.className = "link-card";
   article.dataset.category = item.category;
+  article.dataset.itemId = item.id;
 
   let mediaHtml = "";
   if (item.category === "youtube" && (item.videoId || item.thumbnail)) {
@@ -373,7 +405,7 @@ function createCardElement(item) {
       <img src="${escapeHtml(thumbUrl)}" alt="${escapeHtml(item.title)}" loading="lazy"
            onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';" />
       <div class="media-placeholder yt-fallback" style="display:none;">
-        <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.5 31.5 0 0 0 0 12a31.5 31.5 0 0 0 .5 5.8 3 3 0 0 0 2.1 2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.5 31.5 0 0 0 24 12a31.5 31.5 0 0 0-.5-5.8zM9.8 15.5v-7l6.2 3.5-6.2 3.5z"/></svg>
+        <svg width="36" height="36" viewBox="0 0 24 24" fill="currentColor"><path d="M23.5 6.2a3 3 0 0 0-2.1-2.1C19.5 3.5 12 3.5 12 3.5s-7.5 0-9.4.6A3 3 0 0 0 .5 6.2 31.5 31.5 0 0 0 0 12a31.5 31.5 0 0 0 .5 5.8 3 3 0 0 0 2.1-2.1c1.9.6 9.4.6 9.4.6s7.5 0 9.4-.6a3 3 0 0 0 2.1-2.1A31.5 31.5 0 0 0 24 12a31.5 31.5 0 0 0-.5-5.8zM9.8 15.5v-7l6.2 3.5-6.2 3.5z"/></svg>
         <span>YouTube</span>
       </div>
       <div class="play-badge" aria-hidden="true">
@@ -476,13 +508,21 @@ function createCardElement(item) {
     openEditModal(item);
   });
 
+  // Star/Favorite button - update only this card, don't re-render all
   article.querySelector('[data-action="star"]').addEventListener("click", async (e) => {
     e.preventDefault();
+    const starBtn = article.querySelector('[data-action="star"]');
+    
     if (item.isCloud && item.firestoreId) {
       try {
+        const newFav = !item.favorite;
         await updateDoc(doc(db, LINKS_COLLECTION, item.firestoreId), {
-          favorite: !item.favorite
+          favorite: newFav
         });
+        // Optimistic update - just toggle the button
+        starBtn.classList.toggle("active", newFav);
+        starBtn.textContent = newFav ? "★" : "☆";
+        starBtn.setAttribute("aria-label", newFav ? "Remove from shortlist" : "Add to shortlist");
       } catch (err) {
         console.error(err);
         showToast("Could not update shortlist");
@@ -490,11 +530,16 @@ function createCardElement(item) {
     } else {
       if (state.localFavorites.has(item.id)) {
         state.localFavorites.delete(item.id);
+        starBtn.classList.remove("active");
+        starBtn.textContent = "☆";
+        starBtn.setAttribute("aria-label", "Add to shortlist");
       } else {
         state.localFavorites.add(item.id);
+        starBtn.classList.add("active");
+        starBtn.textContent = "★";
+        starBtn.setAttribute("aria-label", "Remove from shortlist");
       }
       localStorage.setItem("sgh_favorites", JSON.stringify(Array.from(state.localFavorites)));
-      renderCards(false);
     }
   });
 
@@ -505,7 +550,15 @@ function createCardElement(item) {
       if (confirm(`Remove "${item.title}" from Sweet Green Home cloud?`)) {
         try {
           await deleteDoc(doc(db, LINKS_COLLECTION, item.firestoreId));
+          // Add to deleted URLs to prevent re-merge from local/base
+          const urlKey = item.url.trim().toLowerCase();
+          state.deletedUrls.add(urlKey);
+          persistDeletedUrls();
+          // Also remove from local user items if present
+          state.localUserItems = state.localUserItems.filter(i => i.url.trim().toLowerCase() !== urlKey);
+          localStorage.setItem("sgh_user_links", JSON.stringify(state.localUserItems));
           showToast("Removed from Firebase");
+          // The onSnapshot will trigger mergeAndRefresh automatically
         } catch (err) {
           console.error(err);
           showToast("Delete failed");
@@ -526,6 +579,10 @@ function renderCards(resetLimit = true) {
   const visibleSlice = filtered.slice(0, state.visibleLimit);
 
   resultsSummary.textContent = `Showing ${visibleSlice.length} of ${filtered.length} curated links`;
+  
+  // Preserve scroll position
+  const scrollTop = window.scrollY || document.documentElement.scrollTop;
+  
   cardsGrid.innerHTML = "";
 
   if (visibleSlice.length === 0) {
@@ -565,6 +622,11 @@ function renderCards(resetLimit = true) {
         clearProps: "transform"
       }
     );
+  }
+  
+  // Restore scroll position after render
+  if (!resetLimit) {
+    window.scrollTo(0, scrollTop);
   }
 }
 
@@ -649,7 +711,89 @@ async function fetchYouTubeTitle(url) {
   }
 }
 
-// Auto-detect category as user types/pastes URL + fetch YT title
+// Check if YouTube video is valid (not deleted/private)
+async function validateYouTubeVideo(url) {
+  const videoId = extractYouTubeId(url);
+  if (!videoId) return false;
+  
+  // Check cache first
+  if (state.validatedYouTube.has(url)) {
+    return state.validatedYouTube.get(url);
+  }
+  
+  try {
+    const oembed = `https://www.youtube.com/oembed?url=${encodeURIComponent(url)}&format=json`;
+    const res = await fetch(oembed);
+    const isValid = res.ok;
+    state.validatedYouTube.set(url, isValid);
+    persistValidatedYouTube();
+    return isValid;
+  } catch {
+    state.validatedYouTube.set(url, false);
+    persistValidatedYouTube();
+    return false;
+  }
+}
+
+// Fetch Instagram title using a public API or meta tags
+// Note: Instagram doesn't have public oEmbed. We'll try multiple approaches.
+async function fetchInstagramTitle(url) {
+  // Check cache first
+  if (state.instagramTitles.has(url)) {
+    return state.instagramTitles.get(url);
+  }
+  
+  const info = extractInstagramInfo(url);
+  if (!info.shortcode) return null;
+  
+  try {
+    // Approach 1: Try Instagram oEmbed (works for some public posts)
+    const oembedUrl = `https://graph.facebook.com/v18.0/instagram_oembed?url=${encodeURIComponent(url)}&omitscript=true`;
+    const res = await fetch(oembedUrl);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.title && data.title !== "Instagram") {
+        state.instagramTitles.set(url, data.title);
+        persistInstagramTitles();
+        return data.title;
+      }
+    }
+  } catch (e) {
+    console.debug("Instagram oEmbed failed:", e);
+  }
+  
+  try {
+    // Approach 2: Try to fetch via a CORS proxy (limited reliability)
+    // Using a public Instagram embed endpoint
+    const embedUrl = `https://www.instagram.com/p/${info.shortcode}/embed/`;
+    const res = await fetch(`https://r.jina.ai/http://${embedUrl}`);
+    if (res.ok) {
+      const text = await res.text();
+      // Parse title from the response
+      const titleMatch = text.match(/<title>([^<]+)<\/title>/i) || 
+                         text.match(/"title":"([^"]+)"/) ||
+                         text.match(/og:title" content="([^"]+)"/);
+      if (titleMatch && titleMatch[1]) {
+        const title = titleMatch[1].replace(/ \| Instagram/, '').trim();
+        if (title && title !== "Instagram") {
+          state.instagramTitles.set(url, title);
+          persistInstagramTitles();
+          return title;
+        }
+      }
+    }
+  } catch (e) {
+    console.debug("Instagram embed fetch failed:", e);
+  }
+  
+  // Fallback: return a descriptive title based on type
+  const fallbackTitle = `Instagram ${info.type} (${info.shortcode})`;
+  state.instagramTitles.set(url, fallbackTitle);
+  persistInstagramTitles();
+  return fallbackTitle;
+}
+
+// Auto-detect category as user types/pastes URL + fetch YT/IG title
 let titleFetchTimer = null;
 linkUrlInput.addEventListener("input", () => {
   const url = linkUrlInput.value.trim();
@@ -680,6 +824,21 @@ linkUrlInput.addEventListener("input", () => {
     const info = extractInstagramInfo(url);
     detectedBadge.textContent = `Detected: Instagram (${info.type})`;
     if (!linkTagInput.value) linkTagInput.value = info.type;
+
+    // Fetch Instagram title
+    clearTimeout(titleFetchTimer);
+    if (!linkTitleInput.value || linkTitleInput.value.startsWith("Instagram")) {
+      titleFetchTimer = setTimeout(async () => {
+        detectedBadge.textContent = "Fetching Instagram title...";
+        const t = await fetchInstagramTitle(url);
+        if (t && !t.startsWith("Instagram ")) {
+          linkTitleInput.value = t;
+          detectedBadge.textContent = "Detected: Instagram — title filled";
+        } else {
+          detectedBadge.textContent = `Detected: Instagram (${info.type})`;
+        }
+      }, 450);
+    }
   } else {
     const host = getHostLabel(url);
     detectedBadge.textContent = `Detected: Others (${host})`;
@@ -706,6 +865,10 @@ addLinkForm.addEventListener("submit", async (e) => {
   if (category === "youtube" && videoId && (!title || title.startsWith("YouTube"))) {
     const ytTitle = await fetchYouTubeTitle(url);
     if (ytTitle) title = ytTitle;
+  }
+  if (category === "instagram" && (!title || title.startsWith("Instagram"))) {
+    const igTitle = await fetchInstagramTitle(url);
+    if (igTitle && !igTitle.startsWith("Instagram ")) title = igTitle;
   }
   if (!title) title = "New Inspiration";
 
@@ -883,6 +1046,151 @@ seedFirebaseBtn.addEventListener("click", async () => {
     seedFirebaseBtn.textContent = "Sync JSON to Cloud";
   }
 });
+
+// ===== NEW: Cleanup/Validation Tools =====
+
+// Validate all YouTube links and show broken ones
+async function validateAllYouTubeLinks() {
+  const ytItems = state.mergedItems.filter(i => i.category === "youtube");
+  showToast(`Validating ${ytItems.length} YouTube links...`);
+  
+  const broken = [];
+  const valid = [];
+  
+  for (const item of ytItems) {
+    const isValid = await validateYouTubeVideo(item.url);
+    if (isValid) {
+      valid.push(item);
+    } else {
+      broken.push(item);
+    }
+  }
+  
+  console.log("=== YOUTUBE VALIDATION RESULTS ===");
+  console.log(`Total: ${ytItems.length}, Valid: ${valid.length}, Broken: ${broken.length}`);
+  console.log("Broken links:", broken.map(b => ({ title: b.title, url: b.url })));
+  
+  // Show results
+  if (broken.length > 0) {
+    const result = confirm(
+      `Found ${broken.length} broken YouTube links out of ${ytItems.length} total.\n\n` +
+      `Broken examples:\n${broken.slice(0, 5).map(b => `• ${b.title || b.url}`).join('\n')}\n${broken.length > 5 ? '...' : ''}\n\n` +
+      `Open console for full list. Delete broken links from cloud?`
+    );
+    
+    if (result) {
+      await deleteBrokenYouTubeLinks(broken);
+    }
+  } else {
+    showToast(`All ${ytItems.length} YouTube links are valid!`);
+  }
+  
+  return { valid, broken };
+}
+
+// Delete broken YouTube links from Firestore
+async function deleteBrokenYouTubeLinks(brokenItems) {
+  let deleted = 0;
+  for (const item of brokenItems) {
+    if (item.isCloud && item.firestoreId) {
+      try {
+        await deleteDoc(doc(db, LINKS_COLLECTION, item.firestoreId));
+        state.deletedUrls.add(item.url.trim().toLowerCase());
+        deleted++;
+      } catch (err) {
+        console.error("Failed to delete:", item.url, err);
+      }
+    }
+  }
+  persistDeletedUrls();
+  showToast(`Deleted ${deleted} broken YouTube links from cloud.`);
+  // onSnapshot will trigger refresh
+}
+
+// Export clean YouTube links data
+function exportCleanYouTubeLinks() {
+  const ytItems = state.mergedItems.filter(i => i.category === "youtube");
+  const validItems = ytItems.filter(item => state.validatedYouTube.get(item.url) !== false);
+  
+  const cleanData = validItems.map(item => ({
+    title: item.title,
+    url: item.url,
+    tag: item.tag,
+    notes: item.notes,
+    videoId: item.videoId,
+    source: item.source
+  }));
+  
+  const blob = new Blob([JSON.stringify(cleanData, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = "clean-youtube-links.json";
+  a.click();
+  URL.revokeObjectURL(url);
+  
+  showToast(`Exported ${cleanData.length} clean YouTube links.`);
+  return cleanData;
+}
+
+// Fetch all Instagram titles (for the 494 entries)
+async function fetchAllInstagramTitles() {
+  const igItems = state.mergedItems.filter(i => i.category === "instagram");
+  showToast(`Fetching titles for ${igItems.length} Instagram links...`);
+  
+  let updated = 0;
+  for (const item of igItems) {
+    // Skip if already has a good title (not generic)
+    if (item.title && !item.title.startsWith("Instagram ")) continue;
+    
+    const title = await fetchInstagramTitle(item.url);
+    if (title && !title.startsWith("Instagram ") && title !== item.title) {
+      // Update in cloud if it's a cloud item
+      if (item.isCloud && item.firestoreId) {
+        try {
+          await updateDoc(doc(db, LINKS_COLLECTION, item.firestoreId), {
+            title: title,
+            updatedAt: serverTimestamp()
+          });
+          updated++;
+        } catch (err) {
+          console.error("Failed to update IG title:", item.url, err);
+        }
+      } else if (!item.isCloud) {
+        // Update local
+        const idx = state.localUserItems.findIndex(i => i.id === item.id);
+        if (idx !== -1) {
+          state.localUserItems[idx].title = title;
+          updated++;
+        } else {
+          const baseIdx = state.baseItems.findIndex(i => i.id === item.id);
+          if (baseIdx !== -1) {
+            state.baseItems[baseIdx].title = title;
+            updated++;
+          }
+        }
+      }
+    }
+    // Small delay to avoid rate limiting
+    await new Promise(r => setTimeout(r, 100));
+  }
+  
+  if (!item.isCloud) {
+    localStorage.setItem("sgh_user_links", JSON.stringify(state.localUserItems));
+  }
+  
+  showToast(`Updated ${updated} Instagram titles. Refreshing...`);
+  mergeAndRefresh();
+}
+
+// Make cleanup functions globally accessible for console use
+window.sghTools = {
+  validateAllYouTubeLinks,
+  deleteBrokenYouTubeLinks,
+  exportCleanYouTubeLinks,
+  fetchAllInstagramTitles,
+  getState: () => state
+};
 
 // Tab & Filter Listeners
 document.querySelectorAll(".tab-btn").forEach((btn) => {
