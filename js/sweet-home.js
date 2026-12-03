@@ -892,6 +892,29 @@ addLinkForm.addEventListener("submit", async (e) => {
 
   // EDIT FLOW
   if (isEditing && editingTarget) {
+    // Check if URL changed to an existing entry (excluding current item)
+    const urlKey = url.trim().toLowerCase();
+    const currentUrlKey = editingTarget.url.trim().toLowerCase();
+    if (urlKey !== currentUrlKey) {
+      const allItems = [...state.cloudItems, ...state.baseItems, ...state.localUserItems];
+      const duplicate = allItems.find(i => i.url.trim().toLowerCase() === urlKey && i.id !== editingTarget.id);
+      if (duplicate) {
+        const sourceLabel = duplicate.isCloud ? "Cloud" : (duplicate.id.startsWith("local-") ? "Local" : "Base JSON");
+        const proceed = confirm(
+          `⚠️ Another entry already has this URL in ${sourceLabel}:\n\n` +
+          `Title: "${duplicate.title}"\n` +
+          `Category: ${duplicate.category}\n` +
+          `Tag: ${duplicate.tag || "—"}\n\n` +
+          `Update with this URL anyway?`
+        );
+        if (!proceed) {
+          saveLinkBtn.disabled = false;
+          saveLinkBtn.textContent = "Update Entry";
+          return;
+        }
+      }
+    }
+
     try {
       if (editingTarget.isCloud && editingTarget.firestoreId) {
         await updateDoc(doc(db, LINKS_COLLECTION, editingTarget.firestoreId), {
@@ -961,7 +984,26 @@ addLinkForm.addEventListener("submit", async (e) => {
     return;
   }
 
-  // CREATE FLOW
+  // CREATE FLOW - Check for duplicates
+  const urlKey = url.trim().toLowerCase();
+  const allItems = [...state.cloudItems, ...state.baseItems, ...state.localUserItems];
+  const duplicate = allItems.find(i => i.url.trim().toLowerCase() === urlKey);
+  if (duplicate) {
+    const sourceLabel = duplicate.isCloud ? "Cloud" : (duplicate.id.startsWith("local-") ? "Local" : "Base JSON");
+    const proceed = confirm(
+      `⚠️ This link already exists in ${sourceLabel}:\n\n` +
+      `Title: "${duplicate.title}"\n` +
+      `Category: ${duplicate.category}\n` +
+      `Tag: ${duplicate.tag || "—"}\n\n` +
+      `Add anyway?`
+    );
+    if (!proceed) {
+      saveLinkBtn.disabled = false;
+      saveLinkBtn.textContent = "Save to Sweet Green Home";
+      return;
+    }
+  }
+
   const newItemRaw = {
     id: "local-" + Date.now(),
     url,
